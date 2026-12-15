@@ -22,7 +22,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 /* header / year */
 .top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .brand{font:800 1.1rem var(--display);letter-spacing:-.01em}
-.top-actions{display:flex;gap:8px}
+.top-actions{display:flex;gap:8px;flex-wrap:wrap}
 .btn{border:1.5px solid var(--ink);background:transparent;border-radius:999px;padding:8px 16px;cursor:pointer;font-weight:600}
 .btn:hover{background:var(--ink);color:var(--chalk)}
 .btn.primary{background:var(--cherry);border-color:var(--cherry);color:#fff}
@@ -104,6 +104,7 @@ label input,label select,label textarea{background:#fff;border:1.5px solid var(-
   <header class="top">
     <div class="brand">Cherry Log</div>
     <div class="top-actions">
+      <button class="btn" id="syncBtn">Sync: off</button>
       <button class="btn" id="exportBtn">Export backup</button>
       <button class="btn" id="importBtn">Import backup</button>
       <input type="file" id="importFile" accept="application/json" hidden>
@@ -164,6 +165,23 @@ label input,label select,label textarea{background:#fff;border:1.5px solid var(-
     </div>
   </form>
 </dialog>
+
+<dialog id="syncDlg">
+  <form method="dialog" id="syncForm" novalidate>
+    <h2>Google Sheets sync</h2>
+    <p style="margin:0">Paste the web app URL and secret from your Apps Script setup (see SYNC-SETUP.md). Photos stay on this device and are not synced.</p>
+    <label>Web app URL <input id="sUrl" placeholder="https://script.google.com/macros/s/.../exec"></label>
+    <label>Secret <input id="sToken" type="password" autocomplete="off"></label>
+    <p class="err" id="sErr" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="btn danger" id="sOff">Turn off sync</button>
+      <div>
+        <button type="button" class="btn" id="sCancel">Cancel</button>
+        <button type="submit" class="btn primary">Save and sync</button>
+      </div>
+    </div>
+  </form>
+</dialog>
 <div class="toast" id="toast" role="status"></div>
 
 <script>
@@ -186,8 +204,8 @@ function save(){
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2600)}
 
 /* cherry svg */
-const CH='<svg viewBox="0 0 24 24" aria-hidden="true"><g class="%c"><circle cx="7" cy="17" r="5"/><circle cx="17" cy="15" r="5"/><path d="M7 12C8 7 11 4 15 3M17 10C16.500 7 16 5 15 3" fill="none" stroke-width="1.6" stroke-linecap="round"/></g></svg>';
-function cherry(frac){ // frac 0, .5, 1
+const CH='<svg viewBox="0 0 24 24" aria-hidden="true"><g class="%c"><circle cx="7" cy="17" r="5"/><circle cx="17" cy="15" r="5"/><path d="M7 12C8 7 11 4 15 3M17 10C16.5 7 16 5 15 3" fill="none" stroke-width="1.6" stroke-linecap="round"/></g></svg>';
+function cherry(frac){
   return `<span class="ch">${CH.replace('%c','base')}<span class="clip" style="width:${frac*100}%">${CH.replace('%c','fill')}</span></span>`;
 }
 function cherries(r){
@@ -215,7 +233,7 @@ $('rateInput').addEventListener('click',e=>{
 
 /* year + render */
 const yearsAvailable=()=>{
-  const ys=new Set(entries.map(e=>+e.date.slice(0,4)));ys.add(new Date().getFullYear());
+  const ys=new Set(entries.filter(e=>!e.deleted).map(e=>+e.date.slice(0,4)));ys.add(new Date().getFullYear());
   return [...ys].sort((a,b)=>a-b);
 };
 function render(){
@@ -224,7 +242,7 @@ function render(){
   $('prevYear').disabled=year<=ys[0];
   $('nextYear').disabled=year>=ys[ys.length-1];
 
-  const inYear=entries.filter(e=>e.date.startsWith(year+'-'));
+  const inYear=entries.filter(e=>!e.deleted&&e.date.startsWith(year+'-'));
   renderStats(inYear);
 
   const q=$('q').value.trim().toLowerCase(), meth=$('fMethod').value, minR=parseFloat($('fRating').value), sort=$('fSort').value;
@@ -253,11 +271,10 @@ function render(){
           <div class="meta">${e.rating?cherries(e.rating)+`<strong>${e.rating.toFixed(1)}</strong>`:'<span class="tag">Not rated</span>'}<span class="tag">${esc(e.method)}</span></div>
           ${e.notes?`<p class="notes">${esc(e.notes)}</p>`:''}
           ${e.photo?`<img class="thumb" src="${e.photo}" alt="Photo of ${esc(e.name)}">`:''}
-          <button class="btn small edit" data-edit="${e.id}">Edit</button>
+          <button class="btn small edit" data-edit="${esc(e.id)}">Edit</button>
         </div></article>`;
     }).join('');
   }
-  // method filter options
   const cur=$('fMethod').value;
   $('fMethod').innerHTML='<option value="">All methods</option>'+[...new Set(inYear.map(e=>e.method))].sort().map(m=>`<option ${m===cur?'selected':''}>${esc(m)}</option>`).join('');
 }
@@ -314,16 +331,19 @@ $('form').addEventListener('submit',ev=>{
   if(!name){$('err').textContent='Add a coffee name to save.';$('fName').focus();return}
   if(!date){$('err').textContent='Pick a date.';return}
   const data={name,roaster:$('fRoaster').value.trim(),method:$('fMeth').value,rating:draftRating,date,notes:$('fNotes').value.trim(),photo:draftPhoto};
-  if(editingId){Object.assign(entries.find(x=>x.id===editingId),data)}
-  else entries.push({id:crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random()),created:Date.now(),...data});
+  if(editingId){Object.assign(entries.find(x=>x.id===editingId),data,{updated:Date.now()})}
+  else entries.push({id:crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random()),created:Date.now(),updated:Date.now(),...data});
   if(!save())return;
   year=+date.slice(0,4);
-  $('dlg').close();render();toast(editingId?'Check-in updated':'Check-in saved');
+  $('dlg').close();render();toast(editingId?'Check-in updated':'Check-in saved');autoSync();
 });
 $('cancelBtn').onclick=()=>$('dlg').close();
 $('delBtn').onclick=()=>{
   if(!confirm('Delete this check-in?'))return;
-  entries=entries.filter(x=>x.id!==editingId);save();$('dlg').close();render();toast('Check-in deleted');
+  // keep a tombstone so deletions can sync to other devices
+  const x=entries.find(x=>x.id===editingId);
+  Object.assign(x,{deleted:true,photo:null,updated:Date.now()});
+  save();$('dlg').close();render();toast('Check-in deleted');autoSync();
 };
 
 /* events */
@@ -349,13 +369,62 @@ $('importFile').addEventListener('change',async e=>{
     const data=JSON.parse(await f.text());
     if(!Array.isArray(data)||data.some(x=>!x.id||!x.name||!/^\d{4}-\d{2}-\d{2}$/.test(x.date||'')))throw 0;
     const ids=new Set(entries.map(x=>x.id));let n=0;
-    data.forEach(x=>{if(!ids.has(x.id)){entries.push({created:Date.now(),roaster:'',method:'Other',rating:0,notes:'',photo:null,...x});n++}});
-    save();render();toast(`Imported ${n} new ${n===1?'check-in':'check-ins'}`);
+    data.forEach(x=>{if(!ids.has(x.id)){entries.push({created:Date.now(),updated:Date.now(),roaster:'',method:'Other',rating:0,notes:'',photo:null,...x});n++}});
+    save();render();toast(`Imported ${n} new ${n===1?'check-in':'check-ins'}`);autoSync();
   }catch{toast('That file is not a valid Cherry Log backup.')}
   e.target.value='';
 });
 
+/* Google Sheets sync (latest change wins, per check-in) */
+const SYNC_KEY='cherry-log-sync';
+const getSync=()=>{try{return JSON.parse(localStorage.getItem(SYNC_KEY))}catch{return null}};
+function syncLabel(txt){$('syncBtn').textContent=txt}
+function refreshSyncLabel(){syncLabel(getSync()?.url?'Sync: on':'Sync: off')}
+let syncing=false;
+async function runSync(manual){
+  const cfg=getSync();if(!cfg?.url||syncing)return;
+  syncing=true;syncLabel('Syncing…');
+  try{
+    const payload=entries.map(e=>({id:e.id,created:e.created||0,updated:e.updated||0,deleted:e.deleted?1:0,
+      date:e.date,name:e.name,roaster:e.roaster||'',method:e.method||'Other',rating:e.rating||0,notes:e.notes||''}));
+    const res=await fetch(cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({token:cfg.token,entries:payload})});
+    const out=await res.json();
+    if(out.error)throw new Error(out.error);
+    const local=new Map(entries.map(e=>[e.id,e]));
+    out.entries.forEach(r=>{
+      const l=local.get(r.id);
+      if(!l)entries.push({...r,deleted:!!r.deleted,photo:null});
+      else if((r.updated||0)>(l.updated||0))Object.assign(l,r,{deleted:!!r.deleted,photo:r.deleted?null:l.photo});
+    });
+    save();render();refreshSyncLabel();
+    if(manual)toast('Synced with Google Sheets');
+  }catch(err){
+    syncLabel('Sync failed');
+    toast(manual?`Sync failed: ${err.message}. Check the URL and secret.`:'Sync failed. Your data is safe on this device.');
+  }finally{syncing=false}
+}
+let syncTimer;
+function autoSync(){clearTimeout(syncTimer);syncTimer=setTimeout(()=>runSync(false),800)}
+$('syncBtn').onclick=()=>{
+  const cfg=getSync();
+  $('sUrl').value=cfg?.url||'';$('sToken').value=cfg?.token||'';$('sErr').textContent='';
+  $('sOff').hidden=!cfg?.url;$('syncDlg').showModal();
+};
+$('sCancel').onclick=()=>$('syncDlg').close();
+$('sOff').onclick=()=>{localStorage.removeItem(SYNC_KEY);$('syncDlg').close();refreshSyncLabel();toast('Sync turned off')};
+$('syncForm').addEventListener('submit',ev=>{
+  ev.preventDefault();
+  const url=$('sUrl').value.trim(),token=$('sToken').value.trim();
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(url)){$('sErr').textContent='Paste the full web app URL ending in /exec.';return}
+  if(!token){$('sErr').textContent='Enter the secret you set in the script.';return}
+  localStorage.setItem(SYNC_KEY,JSON.stringify({url,token}));
+  $('syncDlg').close();runSync(true);
+});
+refreshSyncLabel();
+
 render();
+runSync(false);
 </script>
 </body>
 </html>
